@@ -42,7 +42,7 @@ data class MantraPlaybackState(
     val stepNumber: Int = 1,
     val currentRound: Int = 0,
     val targetRounds: Int = 1,
-    val speed: Float = 0.60f,
+    val speed: Float = 0.42f,
     val isTanpuraEnabled: Boolean = true,
     val isTablaEnabled: Boolean = true,
     val isCompleted: Boolean = false,
@@ -710,7 +710,7 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
     }
 
     fun setSpeed(speed: Float) {
-        val normalized = speed.coerceIn(0.5f, 2.0f)
+        val normalized = speed.coerceIn(0.40f, 2.0f)
         _playbackState.value = _playbackState.value.copy(speed = normalized)
         tts?.let { if (isTtsReady) applyVoiceAndPitchConfig(it, activePlaybackLangCode) }
     }
