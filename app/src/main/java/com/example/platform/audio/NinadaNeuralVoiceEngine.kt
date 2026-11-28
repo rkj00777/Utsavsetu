@@ -352,7 +352,8 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
         createdTensors: MutableList<OnnxTensor>
     ): Map<String, OnnxTensor> {
         val inputs = LinkedHashMap<String, OnnxTensor>()
-        // Allow intentionally slow, devotional cadence; UI speed 0.42 maps to ~2.38 length scale.\n        val lengthScale = (1.0f / speed.coerceIn(0.40f, 1.5f)).coerceIn(0.65f, 2.40f)
+        // Allow intentionally slow, devotional cadence; UI speed 0.42 maps to ~2.38 length scale.
+        val lengthScale = (1.0f / speed.coerceIn(0.40f, 1.5f)).coerceIn(0.65f, 2.40f)
         // Conservative synthesis noise settings favor stable phoneme articulation over texture.
         val noiseScale = 0.35f
         val noiseScaleW = 0.45f
