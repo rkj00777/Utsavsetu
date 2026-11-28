@@ -235,7 +235,8 @@ class ReminderSchedulerTest {
             occurrences = listOf(occ),
             dayBeforeEnabled = true,
             morningOfEnabled = false,
-            muhuratStartEnabled = false
+            muhuratStartEnabled = false,
+            now = date.minusDays(1).atTime(0, 0)
         )
 
         var codes = ReminderScheduler.getActiveRollingAlarmCodes(context)
@@ -248,7 +249,8 @@ class ReminderSchedulerTest {
             occurrences = listOf(occ),
             dayBeforeEnabled = false,
             morningOfEnabled = true,
-            muhuratStartEnabled = false
+            muhuratStartEnabled = false,
+            now = date.minusDays(1).atTime(0, 0)
         )
 
         codes = ReminderScheduler.getActiveRollingAlarmCodes(context)
