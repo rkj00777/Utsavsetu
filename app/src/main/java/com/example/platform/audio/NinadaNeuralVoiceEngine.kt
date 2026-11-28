@@ -654,7 +654,6 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
         manifest: JSONObject?
     ): List<String> {
         val paths = LinkedHashSet<String>()
-        val otherGender = if (gender == "female") "male" else "female"
 
         // 1. Paths discovered dynamically from Ninada's official models_manifest.json
         manifest?.let { json ->
@@ -719,7 +718,9 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
 
     private fun matchesLanguageAndGender(path: String, code: String, gender: String): Boolean {
         val lower = path.lowercase(Locale.ROOT)
-        return matchesLanguage(lower, code) && lower.contains(gender)
+        val fileName = lower.substringAfterLast("/")
+        val genderTag = "_${gender.lowercase(Locale.ROOT)}.onnx"
+        return matchesLanguage(lower, code) && fileName.endsWith(genderTag)
     }
 
     private fun fetchSmallText(urlString: String): String? {
