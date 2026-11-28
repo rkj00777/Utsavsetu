@@ -95,7 +95,6 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
         for (pack in SUPPORTED_PACKS) {
             val existing = findCachedModelFile(pack.code, "MALE")
                 ?: findCachedModelFile(pack.code, "FEMALE")
-                ?: findCachedModelFile(pack.code, null)
             map[pack.code] = if (existing != null && existing.length() > MIN_VALID_ONNX_BYTES) {
                 NinadaPackStatus.Ready(
                     fileSizeMb = existing.length().toDouble() / (1024.0 * 1024.0),
@@ -111,8 +110,6 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
     fun isPackReady(languageCode: String, gender: String? = null): Boolean {
         val code = normalizeLangCode(languageCode)
         val model = findCachedModelFile(code, gender)
-            ?: findCachedModelFile(code, null)
-            ?: findCachedModelFile(code, if (gender.equals("FEMALE", true)) "MALE" else "FEMALE")
         return model != null && model.length() > MIN_VALID_ONNX_BYTES
     }
 
@@ -255,8 +252,6 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
     ): NinadaSynthesisResult? = withContext(Dispatchers.Default) {
         val code = normalizeLangCode(languageCode)
         val modelFile = findCachedModelFile(code, gender)
-            ?: findCachedModelFile(code, null)
-            ?: findCachedModelFile(code, if (gender.equals("FEMALE", true)) "MALE" else "FEMALE")
             ?: return@withContext null
 
         if (modelFile.length() <= MIN_VALID_ONNX_BYTES) return@withContext null
@@ -668,15 +663,11 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
             val mobileExact = allOnnx.filter {
                 it.contains("mobile", true) && matchesLanguageAndGender(it, code, gender)
             }
-            val mobileLang = allOnnx.filter {
-                it.contains("mobile", true) && matchesLanguage(it, code)
-            }
+            val mobileLang = emptyList<String>()
             val studioExact = allOnnx.filter {
                 !it.contains("mobile", true) && matchesLanguageAndGender(it, code, gender)
             }
-            val studioLang = allOnnx.filter {
-                !it.contains("mobile", true) && matchesLanguage(it, code)
-            }
+            val studioLang = emptyList<String>()
             paths.addAll(mobileExact)
             paths.addAll(mobileLang)
             paths.addAll(studioExact)
@@ -685,11 +676,9 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
 
         // 2. Canonical Ninada Mobile-Tier & Studio-Tier Hugging Face paths
         paths.add("onnx_mobile/${code}_${gender}.onnx")
-        paths.add("onnx_mobile/${code}.onnx")
-        paths.add("onnx_mobile/${code}_${otherGender}.onnx")
+        // Generic and opposite-gender checkpoint paths are intentionally excluded.
         paths.add("onnx/${code}_${gender}.onnx")
-        paths.add("onnx/${code}.onnx")
-        paths.add("onnx/${code}_${otherGender}.onnx")
+        // Generic and opposite-gender checkpoint paths are intentionally excluded.
         return paths.toList()
     }
 
@@ -807,7 +796,7 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
     private fun findCachedModelFile(code: String, gender: String?): File? {
         val candidates = if (gender != null) {
             val g = if (gender.equals("FEMALE", ignoreCase = true)) "female" else "male"
-            listOf(File(modelsDir, "${code}_${g}.onnx"), File(modelsDir, "$code.onnx"))
+            listOf(File(modelsDir, "${code}_${g}.onnx"))
         } else {
             listOf(
                 File(modelsDir, "$code.onnx"),
