@@ -24,7 +24,7 @@ class NinadaV2WorkerService : Service() {
         val lang = d.getString(LANG).orEmpty()
         val gender = d.getString(GENDER).orEmpty()
         val speed = d.getFloat(SPEED, 1f)
-        if (t.isBlank() || t.length > 4000 || lang !in LANGS || gender !in setOf("MALE", "FEMALE") || speed !in .5f..2f) {
+        if (t.isBlank() || t.length > 4000 || lang !in LANGS || gender !in setOf("MALE", "FEMALE") || speed !in .4f..2f) {
             send(reply, id, "invalid"); return
         }
         scope.launch {
