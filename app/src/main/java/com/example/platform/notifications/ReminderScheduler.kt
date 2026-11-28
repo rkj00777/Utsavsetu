@@ -795,11 +795,11 @@ object ReminderScheduler {
         occurrences: List<FestivalOccurrence>,
         dayBeforeEnabled: Boolean,
         morningOfEnabled: Boolean,
-        muhuratStartEnabled: Boolean
+        muhuratStartEnabled: Boolean,
+        now: LocalDateTime = LocalDateTime.now()
     ) {
         createNotificationChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val now = LocalDateTime.now()
         val windowEnd = now.plusDays(60)
 
         val previousRollingCodes = getActiveRollingAlarmCodes(context)
