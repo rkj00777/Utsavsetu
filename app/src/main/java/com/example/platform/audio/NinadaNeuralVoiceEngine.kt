@@ -352,9 +352,10 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
         createdTensors: MutableList<OnnxTensor>
     ): Map<String, OnnxTensor> {
         val inputs = LinkedHashMap<String, OnnxTensor>()
-        val lengthScale = (1.0f / speed.coerceIn(0.65f, 1.5f)).coerceIn(0.65f, 1.55f)
-        val noiseScale = 0.667f
-        val noiseScaleW = 0.8f
+        val lengthScale = (1.0f / speed.coerceIn(0.55f, 1.5f)).coerceIn(0.65f, 1.80f)
+        // Conservative synthesis noise settings favor stable phoneme articulation over texture.
+        val noiseScale = 0.35f
+        val noiseScaleW = 0.45f
         val speakerId = if (gender.equals("FEMALE", ignoreCase = true)) 1L else 0L
 
         for ((name, nodeInfo) in session.inputInfo) {
@@ -478,10 +479,10 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
             .replace(Regex("\\([A-Za-z0-9 .,:\\-]+\\)"), " ")
             .replace("ॐ", "ओम्, ")
             .replace("॥", ". ")
-            .replace("।", ", ")
-            .replace(";", ", ")
-            .replace("...", ", ")
-            .replace("\n", ", ")
+            .replace("।", ". ")
+            .replace(";", ". ")
+            .replace("...", ". ")
+            .replace("\n", ". ")
             .replace(Regex("\\s+"), " ")
             .trim()
         return if (langCode == "sa" && cleaned.any { it in '\u0900'..'\u097F' }) {
