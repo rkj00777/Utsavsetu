@@ -722,7 +722,7 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Natural on-device neural voices powered by Ninada (Sanskrit & Indian languages). Device Neural TTS is used automatically when a pack is not downloaded.",
+                        text = "Natural on-device neural voices powered by Ninada (Sanskrit & Indian languages) for the selected Pandit gender.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         softWrap = true
@@ -1131,9 +1131,9 @@ private fun NinadaPackRow(
                         is NinadaPackStatus.Downloading ->
                             status.statusMessage
                         is NinadaPackStatus.Error ->
-                            "Fallback: Device Neural TTS · ${status.message}"
+                            "Error · ${status.message}"
                         NinadaPackStatus.NotDownloaded ->
-                            "~${pack.approxSizeMb} MB · Fallback: Device Neural TTS"
+                            "~${pack.approxSizeMb} MB · Auto-downloads on Play"
                     }
                     Text(
                         text = subtitle,

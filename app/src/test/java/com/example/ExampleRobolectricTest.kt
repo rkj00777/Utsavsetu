@@ -197,10 +197,15 @@ class ExampleRobolectricTest {
         assertEquals("Ganesha Dhyana", playingState.mantraTitle)
         assertEquals(21, playingState.targetRounds)
         assertEquals(true, playingState.isPlaying)
+        assertEquals(0.80f, playingState.speed, 0.001f)
 
-        // Speed adjustment
+        // Speed adjustment clamped to 0.65x..1.0x devotional range
+        engine.setSpeed(0.65f)
+        assertEquals(0.65f, engine.playbackState.value.speed, 0.001f)
         engine.setSpeed(1.25f)
-        assertEquals(1.25f, engine.playbackState.value.speed)
+        assertEquals(1.0f, engine.playbackState.value.speed, 0.001f)
+        engine.setSpeed(0.40f)
+        assertEquals(0.65f, engine.playbackState.value.speed, 0.001f)
 
         // Tanpura & Tabla toggles
         val prevTanpura = engine.playbackState.value.isTanpuraEnabled

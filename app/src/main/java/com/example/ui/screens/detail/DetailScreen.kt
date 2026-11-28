@@ -1669,18 +1669,23 @@ fun DetailScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                listOf(0.75f, 0.85f, 1.0f).forEach { speedOption ->
+                                listOf(0.65f, 0.80f, 0.90f, 1.0f).forEach { speedOption ->
+                                    val isSelected = kotlin.math.abs(mantraAudioState.speed - speedOption) < 0.02f
                                     FilterChip(
-                                        selected = mantraAudioState.speed == speedOption,
+                                        selected = isSelected,
                                         onClick = { audioEngine.setSpeed(speedOption) },
                                         label = {
                                             Text(
-                                                text = if (speedOption == 0.85f) "0.85x (Pandit)" else "${speedOption}x",
+                                                text = when (speedOption) {
+                                                    0.80f -> "0.80x (Pandit)"
+                                                    1.0f -> "1.0x"
+                                                    else -> String.format(Locale.US, "%.2fx", speedOption)
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         },
-                                        modifier = Modifier.testTag("japa_speed_chip_${(speedOption * 100).toInt()}")
+                                        modifier = Modifier.testTag("japa_speed_chip_${kotlin.math.round(speedOption * 100f).toInt()}")
                                     )
                                 }
 
@@ -1748,9 +1753,9 @@ fun DetailScreen(
                                                 is NinadaPackStatus.Downloading ->
                                                     sanskritPackStatus.statusMessage
                                                 is NinadaPackStatus.Error ->
-                                                    "Using Device Neural TTS · ${sanskritPackStatus.message}"
+                                                    "Ninada voice unavailable · ${sanskritPackStatus.message}"
                                                 NinadaPackStatus.NotDownloaded ->
-                                                    "Using Device Neural TTS · Download Ninada Sanskrit (~22 MB) for studio chanting"
+                                                    "Ninada Sanskrit (~22 MB) · auto-downloads on Play"
                                             }
                                             Text(
                                                 text = mantraAudioState.audioStatusMessage ?: statusSubtext,
@@ -2801,18 +2806,19 @@ private fun GuidedPujaModeScreen(
                                                 }
 
                                                 FilterChip(
-                                                    selected = mantraAudioState.speed != 1.0f,
+                                                    selected = kotlin.math.abs(mantraAudioState.speed - 1.0f) > 0.02f,
                                                     onClick = {
-                                                        val nextSpeed = when (mantraAudioState.speed) {
-                                                            0.75f -> 1.0f
-                                                            1.0f -> 1.25f
-                                                            else -> 0.75f
+                                                        val nextSpeed = when {
+                                                            mantraAudioState.speed < 0.72f -> 0.80f
+                                                            mantraAudioState.speed < 0.85f -> 0.90f
+                                                            mantraAudioState.speed < 0.96f -> 1.0f
+                                                            else -> 0.65f
                                                         }
                                                         audioEngine.setSpeed(nextSpeed)
                                                     },
                                                     label = {
                                                         Text(
-                                                            text = "${mantraAudioState.speed}x",
+                                                            text = String.format(Locale.US, "%.2fx", mantraAudioState.speed),
                                                             style = MaterialTheme.typography.labelSmall,
                                                             fontWeight = FontWeight.Bold
                                                         )

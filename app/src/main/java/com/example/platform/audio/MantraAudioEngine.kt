@@ -42,12 +42,12 @@ data class MantraPlaybackState(
     val stepNumber: Int = 1,
     val currentRound: Int = 0,
     val targetRounds: Int = 1,
-    val speed: Float = 0.85f,
+    val speed: Float = NinadaNeuralVoiceEngine.DEFAULT_DEVOTIONAL_SPEED,
     val isTanpuraEnabled: Boolean = true,
     val isTablaEnabled: Boolean = true,
     val isCompleted: Boolean = false,
     val activeLanguageCode: String = "sa",
-    val activeVoiceEngineLabel: String = "Indian Neural Voice · Sanskrit",
+    val activeVoiceEngineLabel: String = "Ninada Neural 24kHz · संस्कृतम्",
     val audioStatusMessage: String? = null
 ) {
     val mantraTitle: String get() = currentMantraTitle
@@ -105,6 +105,8 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
     private var voicePlaybackJob: Job? = null
     @Volatile
     private var activePlaybackGeneration: Long = 0L
+    @Volatile
+    private var isUsingNinadaAudioTrack: Boolean = true
 
     // Vibrator for Japa Bead haptic click
     private val vibrator: Vibrator? by lazy {
@@ -151,14 +153,36 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
     fun getAppLanguage(): AppLanguage = activeAppLanguage
 
     /**
-     * Set the reciting Pandit voice gender (MALE or FEMALE) and reconfigure TTS voice & pitch.
+     * Set the reciting Pandit voice gender (MALE or FEMALE), refresh Ninada gender pack state,
+     * invalidate stale ONNX sessions, and restart active playback if gender changed mid-session.
      */
     fun setVoiceGender(gender: String) {
         val normalized = if (gender.equals("FEMALE", ignoreCase = true)) "FEMALE" else "MALE"
+        val changed = activeVoiceGender != normalized
         activeVoiceGender = normalized
+        ninadaEngine.setPreferredGender(normalized)
         val ttsInstance = tts
         if (ttsInstance != null && isTtsReady) {
             applyVoiceAndPitchConfig(ttsInstance, activePlaybackLangCode)
+        }
+        if (changed) {
+            engineScope.launch {
+                ninadaEngine.invalidateActiveSession()
+            }
+            if (_playbackState.value.isPlaying && activeMantra != null) {
+                activePlaybackGeneration++
+                tts?.stop()
+                stopVoiceTrack()
+                val packLabel = ninadaEngine.getPackByCode(activePlaybackLangCode)?.nativeLabel
+                    ?: activePlaybackLangCode.uppercase(Locale.US)
+                val genderLabel = if (normalized == "FEMALE") "Female" else "Male"
+                _playbackState.value = _playbackState.value.copy(
+                    isSynthesizing = true,
+                    activeVoiceEngineLabel = "Ninada Neural 24kHz · $packLabel ($genderLabel)",
+                    audioStatusMessage = "Switching to Ninada $genderLabel voice…"
+                )
+                speakCurrentRound()
+            }
         }
     }
 
@@ -410,6 +434,7 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
 
             ttsInstance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
+                    if (isUsingNinadaAudioTrack) return
                     engineScope.launch {
                         _playbackState.value = _playbackState.value.copy(
                             isPlaying = true,
@@ -419,15 +444,20 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    handleChantCompleted()
+                    if (isUsingNinadaAudioTrack) return
+                    val gen = activePlaybackGeneration
+                    val round = _playbackState.value.currentRound
+                    handleChantCompleted(expectedGeneration = gen, expectedRound = round)
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+                    if (isUsingNinadaAudioTrack) return
                     handleUtteranceError(utteranceId)
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
+                    if (isUsingNinadaAudioTrack) return
                     handleUtteranceError(utteranceId)
                 }
             })
@@ -438,49 +468,18 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                 speakCurrentRound()
             }
         } else if (!triedDefaultTtsFallback) {
-            // Google TTS engine was unavailable or blocked; seamlessly retry with device default TTS!
+            // Google TTS engine was unavailable or blocked; retry with device default TTS
             initializeTtsEngine(preferGoogleEngine = false)
-        } else {
-            engineScope.launch {
-                _playbackState.value = _playbackState.value.copy(
-                    audioStatusMessage = "Device TTS unavailable — download Ninada Neural voice pack for offline chanting."
-                )
-            }
         }
     }
 
     private fun handleUtteranceError(utteranceId: String?) {
+        if (isUsingNinadaAudioTrack) return
         engineScope.launch {
-            // If a Devanagari utterance errored, retry once using phonetic transliteration in Indian English
-            val mantra = activeMantra
-            val ttsInstance = tts
-            if (mantra != null &&
-                ttsInstance != null &&
-                utteranceId != null &&
-                !utteranceId.endsWith("_fallback") &&
-                activePlaybackLangCode == "sa"
-            ) {
-                val fallbackText = buildTransliteratedChantFallback(mantra)
-                if (fallbackText.isNotBlank()) {
-                    applyVoiceAndPitchConfig(ttsInstance, "en")
-                    val retryId = "${utteranceId}_fallback"
-                    val params = Bundle().apply {
-                        putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, retryId)
-                        putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-                        putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-                    }
-                    _playbackState.value = _playbackState.value.copy(
-                        activeVoiceEngineLabel = "Device Voice · Transliterated",
-                        audioStatusMessage = "Using phonetic recitation — download Ninada Sanskrit pack for 24 kHz neural chanting."
-                    )
-                    ttsInstance.speak(fallbackText, TextToSpeech.QUEUE_FLUSH, params, retryId)
-                    return@launch
-                }
-            }
             _playbackState.value = _playbackState.value.copy(
                 isPlaying = false,
                 isSynthesizing = false,
-                audioStatusMessage = "Audio output interrupted. Check media volume or download Ninada voice pack."
+                audioStatusMessage = "Audio output interrupted."
             )
             stopInstrumentAccompaniment()
             abandonSpeechAudioFocus()
@@ -525,34 +524,37 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
         withTabla: Boolean = _playbackState.value.isTablaEnabled
     ) {
         activePlaybackGeneration++
+        isUsingNinadaAudioTrack = true
         previewAutoStopJob?.cancel()
         tts?.stop()
         stopVoiceTrack()
         activeMantra = mantra
         activePlaybackLangCode = "sa"
 
-        val initialEngineLabel = if (ninadaEngine.isPackReady("sa", activeVoiceGender)) {
-            "Ninada Neural 24kHz · संस्कृतम्"
-        } else {
-            lastConfiguredVoiceLabel.ifBlank { "Indian Neural TTS · संस्कृतम्" }
-        }
+        val clampedSpeed = NinadaNeuralVoiceEngine.clampDevotionalSpeed(speed)
+        val genderLabel = if (activeVoiceGender == "FEMALE") "Female" else "Male"
+        val initialEngineLabel = "Ninada Neural 24kHz · संस्कृतम् ($genderLabel)"
 
         _playbackState.value = MantraPlaybackState(
             isPlaying = true,
-            isSynthesizing = ninadaEngine.isPackReady("sa", activeVoiceGender),
+            isSynthesizing = true,
             currentMantraId = mantra.id,
             currentMantraTitle = mantra.title,
             currentMantraSanskrit = mantra.sanskrit,
             stepNumber = mantra.stepNumber,
             currentRound = 0,
             targetRounds = targetRounds.coerceAtLeast(1),
-            speed = speed,
+            speed = clampedSpeed,
             isTanpuraEnabled = withTanpura,
             isTablaEnabled = withTabla,
             isCompleted = false,
             activeLanguageCode = "sa",
             activeVoiceEngineLabel = initialEngineLabel,
-            audioStatusMessage = null
+            audioStatusMessage = if (ninadaEngine.isPackReady("sa", activeVoiceGender)) {
+                "Synthesizing Ninada Sanskrit ($genderLabel)…"
+            } else {
+                "Preparing Ninada Sanskrit ($genderLabel) voice…"
+            }
         )
 
         requestSpeechAudioFocus()
@@ -568,8 +570,7 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
     /**
      * Speaks a localized mantra meaning, festival explanation, or greeting naturally in the
      * user's chosen [language] (Hindi, Marathi, Gujarati, Tamil, Telugu, Kannada, Bengali, or English),
-     * using that language's Ninada 24 kHz ONNX neural pack when cached or the best matching device
-     * neural voice otherwise.
+     * using that language's gender-matched Ninada 24 kHz ONNX neural model.
      */
     fun playLocalizedNarration(
         id: String,
@@ -579,6 +580,7 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
     ) {
         if (text.isBlank()) return
         activePlaybackGeneration++
+        isUsingNinadaAudioTrack = true
         previewAutoStopJob?.cancel()
         tts?.stop()
         stopVoiceTrack()
@@ -597,15 +599,12 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
             chantCountRecommendation = "1x"
         )
 
-        val engineLabel = if (ninadaEngine.isPackReady(language.code, activeVoiceGender)) {
-            "Ninada Neural 24kHz · ${language.nativeName}"
-        } else {
-            "Device Neural TTS · ${language.nativeName}"
-        }
+        val genderLabel = if (activeVoiceGender == "FEMALE") "Female" else "Male"
+        val engineLabel = "Ninada Neural 24kHz · ${language.nativeName} ($genderLabel)"
 
         _playbackState.value = _playbackState.value.copy(
             isPlaying = true,
-            isSynthesizing = ninadaEngine.isPackReady(language.code, activeVoiceGender),
+            isSynthesizing = true,
             currentMantraId = id,
             currentMantraTitle = title,
             currentMantraSanskrit = text,
@@ -614,7 +613,11 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
             isCompleted = false,
             activeLanguageCode = language.code,
             activeVoiceEngineLabel = engineLabel,
-            audioStatusMessage = null
+            audioStatusMessage = if (ninadaEngine.isPackReady(language.code, activeVoiceGender)) {
+                "Synthesizing Ninada ${language.nativeName} ($genderLabel)…"
+            } else {
+                "Preparing Ninada ${language.nativeName} ($genderLabel) voice…"
+            }
         )
 
         requestSpeechAudioFocus()
@@ -707,7 +710,7 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
     }
 
     fun setSpeed(speed: Float) {
-        val normalized = speed.coerceIn(0.5f, 2.0f)
+        val normalized = NinadaNeuralVoiceEngine.clampDevotionalSpeed(speed)
         _playbackState.value = _playbackState.value.copy(speed = normalized)
         tts?.let { if (isTtsReady) applyVoiceAndPitchConfig(it, activePlaybackLangCode) }
     }
@@ -773,61 +776,74 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
         val mantra = activeMantra ?: return
         val generation = activePlaybackGeneration
         val langCode = activePlaybackLangCode
-        val speed = _playbackState.value.speed
+        val speed = NinadaNeuralVoiceEngine.clampDevotionalSpeed(_playbackState.value.speed)
+        val expectedRound = _playbackState.value.currentRound
+        val genderAtStart = activeVoiceGender
+        val genderLabel = if (genderAtStart == "FEMALE") "Female" else "Male"
+        val pack = ninadaEngine.getPackByCode(langCode)
+        val packLabel = pack?.nativeLabel ?: langCode.uppercase(Locale.US)
 
         stopVoiceTrack()
+        isUsingNinadaAudioTrack = true
 
-        // Ninada is the primary recitation engine. First-use model acquisition is automatic:
-        // download the selected language pack on Play, then synthesize and play without another tap.
+        // Ninada is the sole neural recitation engine. Acquire gender-specific model automatically
+        // on Play if not yet cached, synthesize natively, and stream at 24 kHz without silent fallback.
         voicePlaybackJob = engineScope.launch {
+            var progressJob: Job? = null
             try {
-                // SAFETY CIRCUIT BREAKER: disable Ninada ONNX inference after native SIGILL crashes.
-                // Use Android TextToSpeech directly; do not download or execute the ONNX model.
-                if (generation == activePlaybackGeneration && _playbackState.value.isPlaying) {
-                    _playbackState.value = _playbackState.value.copy(
-                        isSynthesizing = false,
-                        activeVoiceEngineLabel = "Device Voice · Safe Mode",
-                        audioStatusMessage = "Neural voice temporarily disabled for device stability. Using device voice."
-                    )
-                    speakWithDeviceNeuralTts(mantra, langCode)
-                }
-                return@launch
-                if (!ninadaEngine.isPackReady(langCode, activeVoiceGender)) {
+                if (!ninadaEngine.isPackReady(langCode, genderAtStart)) {
                     _playbackState.value = _playbackState.value.copy(
                         isSynthesizing = true,
-                        activeVoiceEngineLabel = "Ninada Neural · Preparing",
-                        audioStatusMessage = "Preparing Ninada Sanskrit voice… downloading automatically."
+                        activeVoiceEngineLabel = "Ninada Neural · $packLabel ($genderLabel)",
+                        audioStatusMessage = "Downloading Ninada $packLabel ($genderLabel) neural voice…"
                     )
-                    val download = ninadaEngine.downloadLanguagePack(langCode, activeVoiceGender)
+                    progressJob = launch {
+                        ninadaEngine.packStatuses.collect { map ->
+                            if (generation != activePlaybackGeneration || !_playbackState.value.isPlaying) return@collect
+                            val st = map[langCode]
+                            if (st is NinadaPackStatus.Downloading) {
+                                _playbackState.value = _playbackState.value.copy(
+                                    audioStatusMessage = st.statusMessage
+                                )
+                            }
+                        }
+                    }
+                    val download = ninadaEngine.downloadLanguagePack(langCode, genderAtStart)
+                    progressJob.cancel()
+                    progressJob = null
+
                     if (generation != activePlaybackGeneration || !_playbackState.value.isPlaying) return@launch
-                    if (download.isFailure || !ninadaEngine.isPackReady(langCode, activeVoiceGender)) {
+                    if (download.isFailure || !ninadaEngine.isPackReady(langCode, genderAtStart)) {
                         val message = download.exceptionOrNull()?.message
-                            ?: "Ninada voice pack could not be prepared."
+                            ?: "Ninada $packLabel ($genderLabel) voice model could not be prepared."
                         _playbackState.value = _playbackState.value.copy(
+                            isPlaying = false,
                             isSynthesizing = false,
-                            audioStatusMessage = "$message Using device voice as fallback."
+                            activeVoiceEngineLabel = "Ninada Neural · Unavailable ($genderLabel)",
+                            audioStatusMessage = message
                         )
-                        speakWithDeviceNeuralTts(mantra, langCode)
+                        stopInstrumentAccompaniment()
+                        abandonSpeechAudioFocus()
                         return@launch
                     }
                 }
 
                 _playbackState.value = _playbackState.value.copy(
                     isSynthesizing = true,
-                    activeVoiceEngineLabel = "Ninada Neural · Sanskrit",
-                    audioStatusMessage = "Ninada is preparing the recitation…"
+                    activeVoiceEngineLabel = "Ninada Neural 24kHz · $packLabel ($genderLabel)",
+                    audioStatusMessage = "Synthesizing clear devotional recitation…"
                 )
-                val synthesisText = if (langCode == "sa") {
-                    formatForPanditChanting(mantra.sanskrit, devanagariSupported = true)
-                } else mantra.sanskrit.trim()
 
+                // Preserve native Unicode Devanagari / Indic script intact for Ninada studio_g2p
+                val synthesisText = mantra.sanskrit.trim()
                 val result = ninadaEngine.synthesizePcm24k(
                     rawText = synthesisText,
                     languageCode = langCode,
-                    gender = activeVoiceGender,
+                    gender = genderAtStart,
                     speed = speed
                 )
                 if (generation != activePlaybackGeneration || !_playbackState.value.isPlaying) return@launch
+                if (genderAtStart != activeVoiceGender) return@launch
 
                 if (result != null && result.pcm16.isNotEmpty()) {
                     _playbackState.value = _playbackState.value.copy(
@@ -837,17 +853,25 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                     )
                     val playedOk = playPcmOnAudioTrack(result.pcm16, result.sampleRate, generation)
                     if (playedOk && generation == activePlaybackGeneration && _playbackState.value.isPlaying) {
-                        handleChantCompleted()
-                        return@launch
+                        handleChantCompleted(
+                            expectedGeneration = generation,
+                            expectedRound = expectedRound
+                        )
                     }
+                    return@launch
                 }
 
                 if (generation == activePlaybackGeneration && _playbackState.value.isPlaying) {
+                    val errMsg = ninadaEngine.lastSynthesisError
+                        ?: "Ninada $packLabel ($genderLabel) synthesis failed."
                     _playbackState.value = _playbackState.value.copy(
+                        isPlaying = false,
                         isSynthesizing = false,
-                        audioStatusMessage = "Ninada synthesis or playback failed. Switching to device voice."
+                        activeVoiceEngineLabel = "Ninada Neural · Unavailable ($genderLabel)",
+                        audioStatusMessage = errMsg
                     )
-                    speakWithDeviceNeuralTts(mantra, langCode)
+                    stopInstrumentAccompaniment()
+                    abandonSpeechAudioFocus()
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -855,54 +879,17 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                 AppCrashMonitor.recordHandledException("MantraAudioEngine.playMantraNinada", t)
                 if (generation == activePlaybackGeneration && _playbackState.value.isPlaying) {
                     _playbackState.value = _playbackState.value.copy(
+                        isPlaying = false,
                         isSynthesizing = false,
-                        audioStatusMessage = "Ninada could not start: ${t.message ?: "audio error"}. Using device voice."
+                        activeVoiceEngineLabel = "Ninada Neural · Error ($genderLabel)",
+                        audioStatusMessage = "Ninada $packLabel ($genderLabel) error: ${t.message ?: "audio error"}"
                     )
-                    speakWithDeviceNeuralTts(mantra, langCode)
+                    stopInstrumentAccompaniment()
+                    abandonSpeechAudioFocus()
                 }
+            } finally {
+                progressJob?.cancel()
             }
-        }
-    }
-
-    private fun speakWithDeviceNeuralTts(mantra: FestivalPujaMantra, langCode: String) {
-        val ttsInstance = tts ?: return
-        if (!isTtsReady) return
-
-        applyVoiceAndPitchConfig(ttsInstance, langCode)
-
-        val utteranceId = "mantra_${mantra.id}_${langCode}_round_${_playbackState.value.currentRound}"
-        val textToSpeak: String
-        val activeEngineLabel: String
-
-        if (langCode == "sa") {
-            if (isDevanagariVoiceActive) {
-                textToSpeak = formatForPanditChanting(mantra.sanskrit, devanagariSupported = true)
-                activeEngineLabel = lastConfiguredVoiceLabel
-            } else {
-                // Critical anti-silence fallback: never send raw Devanagari to a non-Devanagari voice
-                textToSpeak = buildTransliteratedChantFallback(mantra)
-                activeEngineLabel = "Device Voice · Phonetic Sanskrit"
-            }
-        } else {
-            textToSpeak = mantra.sanskrit.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
-            activeEngineLabel = lastConfiguredVoiceLabel
-        }
-
-        if (textToSpeak.isBlank()) return
-
-        _playbackState.value = _playbackState.value.copy(
-            isSynthesizing = false,
-            activeVoiceEngineLabel = activeEngineLabel
-        )
-
-        val params = Bundle().apply {
-            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-        }
-        val status = ttsInstance.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-        if (status == TextToSpeech.ERROR) {
-            handleUtteranceError(utteranceId)
         }
     }
 
@@ -911,6 +898,7 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
         sampleRate: Int,
         generation: Long
     ): Boolean = withContext(Dispatchers.Default) {
+        if (pcm16.isEmpty() || sampleRate <= 0) return@withContext false
         var track: AudioTrack? = null
         try {
             val minBuf = AudioTrack.getMinBufferSize(
@@ -918,7 +906,9 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            val bufferBytes = (if (minBuf > 0) minBuf else sampleRate / 4).coerceAtLeast(4096)
+            // Keep at least 2x minBuf (and >= 8192 bytes) to avoid underruns on slow devices
+            val rawBufBytes = (if (minBuf > 0) minBuf * 2 else sampleRate / 2).coerceAtLeast(8192)
+            val bufferBytes = if (rawBufBytes % 2 == 0) rawBufBytes else rawBufBytes + 1
 
             track = AudioTrack.Builder()
                 .setAudioAttributes(buildSpeechAudioAttributes())
@@ -933,6 +923,10 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                return@withContext false
+            }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 track.setVolume(1.0f)
             }
@@ -945,15 +939,46 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
             while (isActive && generation == activePlaybackGeneration && offset < pcm16.size) {
                 val count = (pcm16.size - offset).coerceAtMost(chunkSize)
                 val written = track.write(pcm16, offset, count)
-                if (written < 0) break
-                offset += count
+                if (written < 0) {
+                    break
+                }
+                if (written == 0) {
+                    delay(8)
+                    continue
+                }
+                offset = advancePcmWriteOffset(offset, written, pcm16.size)
             }
 
-            // Allow hardware audio pipeline to drain final buffer smoothly
-            if (isActive && generation == activePlaybackGeneration) {
-                delay(180)
+            if (offset < pcm16.size || !isActive || generation != activePlaybackGeneration) {
+                return@withContext false
             }
-            offset >= pcm16.size
+
+            // Wait until AudioTrack playbackHeadPosition consumes all written frames so the tail is never truncated
+            val totalFrames = pcm16.size.toLong()
+            val maxWaitMs = computePcmDrainWaitMs(totalFrames, sampleRate)
+            val startWaitMs = System.currentTimeMillis()
+            var lastHead = -1L
+            var stallIterations = 0
+            while (isActive && generation == activePlaybackGeneration) {
+                val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                if (head >= totalFrames) break
+                if (head == lastHead) {
+                    stallIterations++
+                    if (stallIterations > 24) break
+                } else {
+                    lastHead = head
+                    stallIterations = 0
+                }
+                if (System.currentTimeMillis() - startWaitMs > maxWaitMs) break
+                delay(25)
+            }
+
+            if (isActive && generation == activePlaybackGeneration) {
+                delay(60)
+                true
+            } else {
+                false
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -970,6 +995,17 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                 voiceTrack = null
             }
         }
+    }
+
+    internal fun advancePcmWriteOffset(currentOffset: Int, writtenSamples: Int, totalSamples: Int): Int {
+        if (writtenSamples <= 0) return currentOffset
+        return (currentOffset + writtenSamples).coerceAtMost(totalSamples)
+    }
+
+    internal fun computePcmDrainWaitMs(remainingFrames: Long, sampleRate: Int): Long {
+        if (remainingFrames <= 0L || sampleRate <= 0) return 150L
+        val durationMs = (remainingFrames * 1000L) / sampleRate.toLong()
+        return durationMs + 1500L
     }
 
     private fun stopVoiceTrack() {
@@ -1053,10 +1089,22 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
             .trim()
     }
 
-    private fun handleChantCompleted() {
+    internal fun canCompleteRound(
+        expectedGeneration: Long,
+        activeGeneration: Long,
+        isPlaying: Boolean,
+        expectedRound: Int,
+        currentRound: Int
+    ): Boolean {
+        return expectedGeneration == activeGeneration && isPlaying && expectedRound == currentRound
+    }
+
+    private fun handleChantCompleted(expectedGeneration: Long, expectedRound: Int) {
         engineScope.launch {
             val currentState = _playbackState.value
-            if (!currentState.isPlaying) return@launch
+            if (!canCompleteRound(expectedGeneration, activePlaybackGeneration, currentState.isPlaying, expectedRound, currentState.currentRound)) {
+                return@launch
+            }
 
             val nextRound = currentState.currentRound + 1
             triggerBeadHaptic()
@@ -1070,14 +1118,14 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
                 )
                 triggerCompletionHaptic()
                 delay(1200)
-                if (!_playbackState.value.isPlaying) {
+                if (expectedGeneration == activePlaybackGeneration && !_playbackState.value.isPlaying) {
                     stopInstrumentAccompaniment()
                     abandonSpeechAudioFocus()
                 }
             } else {
                 _playbackState.value = currentState.copy(currentRound = nextRound)
                 delay(1100)
-                if (_playbackState.value.isPlaying) {
+                if (expectedGeneration == activePlaybackGeneration && _playbackState.value.isPlaying) {
                     speakCurrentRound()
                 }
             }
