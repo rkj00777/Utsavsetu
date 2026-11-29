@@ -483,7 +483,10 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
         code: String,
         normGender: String
     ): String? {
-        // Basic file-header check: reject accidental HTML/text responses
+        // Safe file-level integrity check: NO ONNX session creation or inference run during download/validation
+        if (!candidateFile.exists() || candidateFile.length() <= MIN_VALID_ONNX_BYTES) {
+            return "Downloaded file for $code ($normGender) is too small or missing."
+        }
         val headBytes = ByteArray(16)
         try {
             candidateFile.inputStream().use { it.read(headBytes) }
@@ -494,67 +497,7 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
         } catch (t: Throwable) {
             return "Unable to inspect downloaded model file: ${t.message}"
         }
-
-        // Real ONNX session + short synthesis verification on Android runtime
-        return try {
-            val env = ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
-            val options = createConservativeSessionOptions()
-            env.createSession(candidateFile.absolutePath, options).use { testSession ->
-                val sampleWord = when (code) {
-                    "sa", "hi", "mr" -> "ॐ नमः"
-                    "en" -> "Namaste"
-                    else -> getPackByCode(code)?.samplePhrase?.split(" ", "।", ".")
-                        ?.firstOrNull { it.isNotBlank() } ?: "ॐ"
-                }
-                val cleaned = normalizeTextForNinada(sampleWord, code).ifBlank { " " }
-                val tokenIds = tokenizeForLanguage(cleaned, code)
-                if (tokenIds.isEmpty()) {
-                    return "Tokenizer failed for $code validation probe."
-                }
-                val created = mutableListOf<OnnxTensor>()
-                var res: OrtSession.Result? = null
-                try {
-                    val inputs = buildDynamicOnnxInputs(
-                        env = env,
-                        session = testSession,
-                        tokenIds = tokenIds,
-                        gender = normGender,
-                        speed = DEFAULT_DEVOTIONAL_SPEED,
-                        langCode = code,
-                        createdTensors = created
-                    )
-                    if (inputs.isEmpty()) {
-                        return "Ninada ONNX model inputs incompatible for $code ($normGender)."
-                    }
-                    res = testSession.run(inputs)
-                    val wave = extractAudioFloatArray(res)
-                        ?: return "Ninada validation probe produced empty output."
-                    if (wave.size < 256) {
-                        return "Ninada validation probe output too short (${wave.size} samples)."
-                    }
-                    val pcm = postProcessSegmentWaves(
-                        listOf(SegmentWave(wave, 0.05f)),
-                        DEFAULT_DEVOTIONAL_SPEED
-                    ) ?: return "Ninada validation probe produced silent or corrupt audio."
-                    if (pcm.isEmpty()) {
-                        return "Ninada validation probe PCM empty."
-                    }
-                } finally {
-                    try { res?.close() } catch (_: Throwable) {}
-                    created.forEach { try { it.close() } catch (_: Throwable) {} }
-                }
-                null
-            }
-        } catch (ule: UnsatisfiedLinkError) {
-            // Host JVM unit tests without Android JNI native libs cannot load libonnxruntime4j_jni.so
-            Log.w(TAG, "Native ORT JNI unavailable in host JVM test: ${ule.message}")
-            null
-        } catch (ncdfe: NoClassDefFoundError) {
-            Log.w(TAG, "Native ORT class init skipped in host JVM test: ${ncdfe.message}")
-            null
-        } catch (t: Throwable) {
-            "ONNX session validation failed for $code ($normGender): ${t.message}"
-        }
+        return null
     }
 
     /**

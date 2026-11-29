@@ -40,7 +40,7 @@ class UtsavSetuApplication : Application() {
         appContainer = AppContainer(this)
         ReminderScheduler.createNotificationChannel(this)
 
-        // Preload catalog into database, reschedule reminders, and warm Ninada voice models in background
+        // Preload catalog into database and reschedule reminders in background (NO startup ONNX inference)
         appContainer.applicationScope.launch(Dispatchers.IO) {
             AppPerformanceMonitor.measure("FestivalRepository.ensureCatalogLoaded") {
                 appContainer.festivalRepository.ensureCatalogLoaded()
@@ -48,17 +48,6 @@ class UtsavSetuApplication : Application() {
             AppCrashMonitor.recordBreadcrumb("Catalog", "Festival catalog preload completed")
             runCatching {
                 ReminderScheduler.rescheduleFromCurrentPreferences(this@UtsavSetuApplication)
-            }
-            val isRobolectric = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
-            if (!isRobolectric) {
-                runCatching {
-                    val prefs = appContainer.userPreferencesRepository.userPreferencesFlow.first()
-                    NinadaNeuralVoiceEngine.getInstance(this@UtsavSetuApplication)
-                        .preloadActiveVoicesInBackground(
-                            languageCode = prefs.preferredLanguage.code,
-                            gender = prefs.panditVoiceGender
-                        )
-                }
             }
         }
         AppCrashMonitor.recordBreadcrumb("Lifecycle", "Application onCreate completed")
