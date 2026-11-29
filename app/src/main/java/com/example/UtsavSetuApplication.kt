@@ -7,7 +7,11 @@ import com.example.platform.monitoring.AppCrashMonitor
 import com.example.platform.monitoring.AppPerformanceMonitor
 import com.example.platform.notifications.ReminderScheduler
 import com.example.platform.security.SecurityIntegrityManager
+import android.os.Build
+import com.example.platform.audio.NinadaNeuralVoiceEngine
 import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class UtsavSetuApplication : Application() {
@@ -36,14 +40,25 @@ class UtsavSetuApplication : Application() {
         appContainer = AppContainer(this)
         ReminderScheduler.createNotificationChannel(this)
 
-        // Preload catalog into database and ensure daily morning & festival reminders are scheduled
-        appContainer.applicationScope.launch {
+        // Preload catalog into database, reschedule reminders, and warm Ninada voice models in background
+        appContainer.applicationScope.launch(Dispatchers.IO) {
             AppPerformanceMonitor.measure("FestivalRepository.ensureCatalogLoaded") {
                 appContainer.festivalRepository.ensureCatalogLoaded()
             }
             AppCrashMonitor.recordBreadcrumb("Catalog", "Festival catalog preload completed")
             runCatching {
                 ReminderScheduler.rescheduleFromCurrentPreferences(this@UtsavSetuApplication)
+            }
+            val isRobolectric = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
+            if (!isRobolectric) {
+                runCatching {
+                    val prefs = appContainer.userPreferencesRepository.userPreferencesFlow.first()
+                    NinadaNeuralVoiceEngine.getInstance(this@UtsavSetuApplication)
+                        .preloadActiveVoicesInBackground(
+                            languageCode = prefs.preferredLanguage.code,
+                            gender = prefs.panditVoiceGender
+                        )
+                }
             }
         }
         AppCrashMonitor.recordBreadcrumb("Lifecycle", "Application onCreate completed")

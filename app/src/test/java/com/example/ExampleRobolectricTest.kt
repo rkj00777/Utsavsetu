@@ -2,9 +2,14 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,14 +41,24 @@ class ExampleRobolectricTest {
 
     private fun dismissSplashAndWelcome() {
         composeTestRule.waitForIdle()
-        val splashNodes = composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("splash_screen")).fetchSemanticsNodes()
+        val splashNodes = composeTestRule.onAllNodes(hasTestTag("splash_screen")).fetchSemanticsNodes()
         if (splashNodes.isNotEmpty()) {
             composeTestRule.onNodeWithTag("splash_screen").performClick()
             composeTestRule.waitForIdle()
         }
-        val exploreNodes = composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("welcome_explore_button")).fetchSemanticsNodes()
-        if (exploreNodes.isNotEmpty()) {
-            composeTestRule.onNodeWithTag("welcome_explore_button").performClick()
+        val getStartedNodes = composeTestRule.onAllNodes(hasTestTag("welcome_get_started_button")).fetchSemanticsNodes()
+        if (getStartedNodes.isNotEmpty()) {
+            composeTestRule.onNodeWithTag("welcome_get_started_button").performClick()
+            composeTestRule.waitForIdle()
+        }
+        val step4Pill = composeTestRule.onAllNodes(hasTestTag("setup_step_pill_4")).fetchSemanticsNodes()
+        if (step4Pill.isNotEmpty()) {
+            composeTestRule.onNodeWithTag("setup_step_pill_4").performClick()
+            composeTestRule.waitForIdle()
+        }
+        val continueNodes = composeTestRule.onAllNodes(hasTestTag("continue_button")).fetchSemanticsNodes()
+        if (continueNodes.isNotEmpty()) {
+            composeTestRule.onNodeWithTag("continue_button").performClick()
             composeTestRule.waitForIdle()
         }
     }
@@ -430,6 +445,85 @@ class ExampleRobolectricTest {
         assertEquals(0, loader.state.loadRequestCount)
         assertEquals(null, loader.state.nativeAd)
         loader.destroy()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp")
+    fun `verify onboarding removes explore first, uses swipe pager, dropdowns, and notifications heading`() {
+        composeTestRule.waitForIdle()
+        val splashNodes = composeTestRule.onAllNodes(hasTestTag("splash_screen")).fetchSemanticsNodes()
+        if (splashNodes.isNotEmpty()) {
+            composeTestRule.onNodeWithTag("splash_screen").performClick()
+            composeTestRule.waitForIdle()
+        }
+
+        // 1. Welcome screen has Get Started CTA and NO Explore First button
+        composeTestRule.onNodeWithTag("welcome_get_started_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("welcome_explore_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("welcome_get_started_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // 2. Step 1 uses swipeable pager + dropdown-only language selector (no Explore First & no radio rows)
+        composeTestRule.onNodeWithTag("explore_first_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("setup_pager").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("setup_language_dropdown").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("language_row_en").assertDoesNotExist()
+
+        // 3. Swipe left to Step 2 (City setup): GPS button preserved + searchable city dropdown
+        composeTestRule.onNodeWithTag("setup_pager").performTouchInput { swipeLeft() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("detect_location_gps_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("city_picker_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("city_picker_card").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("city_search_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("city_search_input").performTextInput("Varanasi")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("city_dropdown_item_varanasi").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+
+        // 4. Jump to Step 4: verify Notifications heading and permission card are displayed
+        composeTestRule.onNodeWithTag("setup_step_pill_4").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("setup_header_step_title").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("setup_notifications_heading").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("setup_notification_permission_card").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("continue_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("bottom_navigation_bar").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp")
+    fun `verify profile card sits below hero photo and hides ninada packs, system health, and notification diagnostics`() {
+        dismissSplashAndWelcome()
+        composeTestRule.onNodeWithTag("nav_tab_profile").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("profile_screen").assertIsDisplayed()
+
+        // Hero photo sits unobstructed above Profile & Preferences card at rest
+        val heroBounds = composeTestRule.onNodeWithTag("profile_hero_artwork_container").fetchSemanticsNode().boundsInRoot
+        val cardBounds = composeTestRule.onNodeWithTag("profile_header_card").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Profile & Preferences card (top=${cardBounds.top}) must sit below hero artwork top (${heroBounds.top}) without covering it",
+            cardBounds.top > heroBounds.top + 100f
+        )
+
+        // Ninada voice packages & System Health & Diagnostics must not exist in ProfileScreen
+        composeTestRule.onNodeWithTag("profile_ninada_voice_packs_section").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("system_health_diagnostics_button").assertDoesNotExist()
+
+        // Scroll to Reminders and open Reminder Centre -> Notification Diagnostics section must not exist
+        composeTestRule.onNodeWithTag("profile_screen").performScrollToNode(hasTestTag("profile_reminders_dropdown"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("profile_reminders_dropdown").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("profile_screen").performScrollToNode(hasTestTag("profile_open_reminder_centre_button"))
+        composeTestRule.onNodeWithTag("profile_open_reminder_centre_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("reminder_centre_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("notification_diagnostics_section").assertDoesNotExist()
     }
 }
 

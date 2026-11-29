@@ -147,7 +147,13 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
     }
 
     fun setAppLanguage(language: AppLanguage) {
+        val changed = activeAppLanguage != language
         activeAppLanguage = language
+        if (changed && !"robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+            engineScope.launch(Dispatchers.IO) {
+                ninadaEngine.preloadActiveVoicesInBackground(language.code, activeVoiceGender)
+            }
+        }
     }
 
     fun getAppLanguage(): AppLanguage = activeAppLanguage
@@ -168,6 +174,9 @@ class MantraAudioEngine private constructor(private val appContext: Context) : T
         if (changed) {
             engineScope.launch {
                 ninadaEngine.invalidateActiveSession()
+                if (!"robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+                    ninadaEngine.preloadActiveVoicesInBackground(activeAppLanguage.code, normalized)
+                }
             }
             if (_playbackState.value.isPlaying && activeMantra != null) {
                 activePlaybackGeneration++

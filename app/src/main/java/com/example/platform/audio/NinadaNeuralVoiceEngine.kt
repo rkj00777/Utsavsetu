@@ -299,6 +299,29 @@ class NinadaNeuralVoiceEngine private constructor(private val appContext: Contex
     }
 
     /**
+     * Quietly pre-downloads the Classical Sanskrit (`sa`) and active UI language voice models
+     * in the background when the app starts or voice preferences change.
+     */
+    suspend fun preloadActiveVoicesInBackground(
+        languageCode: String,
+        gender: String
+    ) = withContext(Dispatchers.IO) {
+        val normGender = normalizeGenderLower(gender)
+        setPreferredGender(normGender)
+        val targets = linkedSetOf("sa", normalizeLangCode(languageCode))
+        for (targetCode in targets) {
+            if (isPackReady(targetCode, normGender)) continue
+            val result = runCatching { downloadLanguagePack(targetCode, normGender) }.getOrNull()
+            if (result == null || result.isFailure) {
+                // Keep initial startup offline-safe without surfacing premature red error pills in UI
+                if (!isPackReady(targetCode, normGender)) {
+                    updatePackStatus(targetCode, NinadaPackStatus.NotDownloaded)
+                }
+            }
+        }
+    }
+
+    /**
      * Removes cached ONNX model files for a specific language code to free device storage.
      */
     suspend fun deleteLanguagePack(languageCode: String) = withContext(Dispatchers.IO) {

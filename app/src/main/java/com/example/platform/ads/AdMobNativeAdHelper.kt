@@ -1,6 +1,7 @@
 package com.example.platform.ads
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -9,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.example.BuildConfig
+import com.example.platform.monitoring.AppCrashMonitor
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdLoader
 import com.google.android.gms.ads.AdRequest
@@ -152,10 +154,20 @@ class AdMobNativeAdLoader(
         }
 
         try {
+            Log.i(TAG, "Requesting NativeAd unitId=$adUnitId isDebug=${BuildConfig.DEBUG} useTestAds=${BuildConfig.USE_TEST_ADS}")
+            AppCrashMonitor.recordBreadcrumb("AdMob", "loadAd unit=$adUnitId")
             val adLoader = AdLoader.Builder(context, adUnitId)
                 .forNativeAd { ad -> onAdLoaded(ad) }
                 .withAdListener(object : AdListener() {
                     override fun onAdFailedToLoad(error: LoadAdError) {
+                        Log.w(
+                            TAG,
+                            "NativeAd failed unitId=$adUnitId code=${error.code} domain=${error.domain} msg=${error.message}"
+                        )
+                        AppCrashMonitor.recordBreadcrumb(
+                            "AdMob",
+                            "onAdFailedToLoad code=${error.code} msg=${error.message}"
+                        )
                         onAdFailed(error.code, error.message)
                     }
                 })
@@ -168,6 +180,7 @@ class AdMobNativeAdLoader(
 
             adLoader.loadAd(AdRequest.Builder().build())
         } catch (e: Exception) {
+            Log.e(TAG, "Failed to initiate AdLoader for unitId=$adUnitId", e)
             onAdFailed(-1, e.message ?: "Failed to initiate AdLoader")
         }
     }
@@ -177,6 +190,8 @@ class AdMobNativeAdLoader(
             runCatching { ad.destroy() }
             return
         }
+        Log.i(TAG, "NativeAd loaded successfully for unitId=$adUnitId headline=${ad.headline}")
+        AppCrashMonitor.recordBreadcrumb("AdMob", "onAdLoaded unit=$adUnitId")
         runCatching { state.nativeAd?.destroy() }
         state = state.copy(
             status = NativeAdLoadStatus.LOADED,
@@ -209,12 +224,20 @@ class AdMobNativeAdLoader(
     }
 
     companion object {
+        private const val TAG = "AdMobNativeAd"
         private val mobileAdsInitialized = AtomicBoolean(false)
 
         fun ensureMobileAdsInitialized(context: Context) {
             if (mobileAdsInitialized.compareAndSet(false, true)) {
                 runCatching {
-                    MobileAds.initialize(context.applicationContext) {}
+                    MobileAds.initialize(context.applicationContext) { initStatus ->
+                        Log.i(
+                            TAG,
+                            "MobileAds initialized adapters=${initStatus.adapterStatusMap.keys.joinToString()}"
+                        )
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "MobileAds.initialize threw: ${err.message}")
                 }
             }
         }

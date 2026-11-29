@@ -357,7 +357,10 @@ fun AdMobNativeAdCard(
                                 text = advertiserText
                                 visibility = if (advertiserText.isNullOrBlank()) View.GONE else View.VISIBLE
                             }
-                            nativeAdView.setNativeAd(activeAd)
+                            if (nativeAdView.tag !== activeAd) {
+                                nativeAdView.tag = activeAd
+                                nativeAdView.setNativeAd(activeAd)
+                            }
                         }
                     )
                 }
