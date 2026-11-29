@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.utsavsetu.qjvxrp",
+      "sha256_cert_fingerprints": [
+        "83:A6:E8:49:6C:56:57:EC:49:98:F8:CA:DC:B5:57:B5:5C:29:EA:E6:94:AD:BA:18:BD:CE:E0:1C:21:7A:A4:13"
+      ]
+    }
+  }
+]
