@@ -1,6 +1,9 @@
 package com.example.platform.ads
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -85,7 +88,8 @@ data class NativeAdState(
     val errorMessage: String? = null,
     val errorCode: Int? = null,
     val loadRequestCount: Int = 0,
-    val loadSuccessCount: Int = 0
+    val loadSuccessCount: Int = 0,
+    val lastFailedAtMs: Long = 0L
 )
 
 /**
@@ -95,7 +99,8 @@ data class NativeAdState(
 class AdMobNativeAdLoader(
     private val context: Context,
     val adUnitId: String = resolveNativeAdUnitId(),
-    private val adRequestExecutor: ((String, (NativeAd) -> Unit, (Int, String) -> Unit) -> Unit)? = null
+    private val adRequestExecutor: ((String, (NativeAd) -> Unit, (Int, String) -> Unit) -> Unit)? = null,
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
 ) {
     var state by mutableStateOf(
         NativeAdState(
@@ -111,18 +116,29 @@ class AdMobNativeAdLoader(
 
     /**
      * Requests a native ad strictly once when a slot becomes visibly rendered on screen.
-     * Deduplicates repeated visibility/recomposition callbacks while LOADING, LOADED, or FAILED.
+     * Deduplicates repeated visibility/recomposition callbacks while LOADING, LOADED,
+     * or within the retry cooldown after a FAILED response.
      */
     fun requestAdOnVisible(): Boolean {
         if (isDestroyed) return false
-        if (state.status == NativeAdLoadStatus.LOADING ||
-            state.status == NativeAdLoadStatus.LOADED ||
-            state.status == NativeAdLoadStatus.FAILED
-        ) {
-            return false
+        when (state.status) {
+            NativeAdLoadStatus.LOADING, NativeAdLoadStatus.LOADED -> return false
+            NativeAdLoadStatus.FAILED -> {
+                val elapsed = elapsedRealtimeMs() - state.lastFailedAtMs
+                if (elapsed < FAILED_RETRY_COOLDOWN_MS) {
+                    return false
+                }
+            }
+            NativeAdLoadStatus.IDLE -> Unit
         }
         loadAdInternal()
         return true
+    }
+
+    fun canRetryFailedSlot(): Boolean {
+        return !isDestroyed &&
+            state.status == NativeAdLoadStatus.FAILED &&
+            (elapsedRealtimeMs() - state.lastFailedAtMs) >= FAILED_RETRY_COOLDOWN_MS
     }
 
     /**
@@ -134,7 +150,6 @@ class AdMobNativeAdLoader(
     }
 
     private fun loadAdInternal() {
-        ensureMobileAdsInitialized(context)
         state = state.copy(
             status = NativeAdLoadStatus.LOADING,
             isLoading = true,
@@ -153,6 +168,13 @@ class AdMobNativeAdLoader(
             return
         }
 
+        ensureMobileAdsInitialized(context) {
+            if (isDestroyed) return@ensureMobileAdsInitialized
+            executePlatformAdRequest()
+        }
+    }
+
+    private fun executePlatformAdRequest() {
         try {
             Log.i(TAG, "Requesting NativeAd unitId=$adUnitId isDebug=${BuildConfig.DEBUG} useTestAds=${BuildConfig.USE_TEST_ADS}")
             AppCrashMonitor.recordBreadcrumb("AdMob", "loadAd unit=$adUnitId")
@@ -209,7 +231,8 @@ class AdMobNativeAdLoader(
             status = NativeAdLoadStatus.FAILED,
             isLoading = false,
             errorMessage = message,
-            errorCode = code
+            errorCode = code,
+            lastFailedAtMs = elapsedRealtimeMs()
         )
     }
 
@@ -225,19 +248,57 @@ class AdMobNativeAdLoader(
 
     companion object {
         private const val TAG = "AdMobNativeAd"
-        private val mobileAdsInitialized = AtomicBoolean(false)
+        private const val FAILED_RETRY_COOLDOWN_MS = 30_000L
+        private const val INIT_FALLBACK_TIMEOUT_MS = 2_000L
+        private val mobileAdsInitStarted = AtomicBoolean(false)
+        private val mobileAdsInitCompleted = AtomicBoolean(false)
+        private val initLock = Any()
+        private val pendingCallbacks = mutableListOf<() -> Unit>()
+        private val mainHandler = Handler(Looper.getMainLooper())
 
-        fun ensureMobileAdsInitialized(context: Context) {
-            if (mobileAdsInitialized.compareAndSet(false, true)) {
+        fun ensureMobileAdsInitialized(context: Context, onReady: (() -> Unit)? = null) {
+            if (mobileAdsInitCompleted.get()) {
+                onReady?.invoke()
+                return
+            }
+
+            if (onReady != null) {
+                val fired = AtomicBoolean(false)
+                val guardedCallback = {
+                    if (fired.compareAndSet(false, true)) {
+                        mainHandler.post { onReady() }
+                    }
+                }
+                synchronized(initLock) {
+                    if (mobileAdsInitCompleted.get()) {
+                        guardedCallback()
+                        return
+                    }
+                    pendingCallbacks.add(guardedCallback)
+                }
+                mainHandler.postDelayed({ guardedCallback() }, INIT_FALLBACK_TIMEOUT_MS)
+            }
+
+            if (mobileAdsInitStarted.compareAndSet(false, true)) {
                 runCatching {
                     MobileAds.initialize(context.applicationContext) { initStatus ->
                         Log.i(
                             TAG,
                             "MobileAds initialized adapters=${initStatus.adapterStatusMap.keys.joinToString()}"
                         )
+                        val callbacksToRun = synchronized(initLock) {
+                            mobileAdsInitCompleted.set(true)
+                            pendingCallbacks.toList().also { pendingCallbacks.clear() }
+                        }
+                        callbacksToRun.forEach { it.invoke() }
                     }
                 }.onFailure { err ->
                     Log.w(TAG, "MobileAds.initialize threw: ${err.message}")
+                    val callbacksToRun = synchronized(initLock) {
+                        mobileAdsInitCompleted.set(true)
+                        pendingCallbacks.toList().also { pendingCallbacks.clear() }
+                    }
+                    callbacksToRun.forEach { it.invoke() }
                 }
             }
         }

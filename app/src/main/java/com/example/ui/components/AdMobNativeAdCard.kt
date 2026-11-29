@@ -10,11 +10,6 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,44 +76,39 @@ fun AdMobNativeAdCard(
 
     if (isDismissed) return
 
-    // Visibility-triggered ad loader sentinel: occupies a 1dp invisible anchor ONLY while IDLE
-    // so an ad request fires strictly when this slot enters the visible viewport (never on prefetch).
-    if (adState.status == NativeAdLoadStatus.IDLE) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .onGloballyPositioned { coordinates ->
-                    if (!coordinates.isAttached) return@onGloballyPositioned
-                    val windowBounds = coordinates.boundsInWindow()
-                    val viewportWidth = hostView.width.toFloat()
-                    val viewportHeight = hostView.height.toFloat()
-                    val isActuallyVisible =
-                        windowBounds.width > 0f &&
-                        windowBounds.height > 0f &&
-                        viewportWidth > 0f &&
-                        viewportHeight > 0f &&
-                        windowBounds.bottom > 0f &&
-                        windowBounds.top < viewportHeight &&
-                        windowBounds.right > 0f &&
-                        windowBounds.left < viewportWidth
+    // Visibility-triggered ad loader sentinel: occupies a 1dp invisible anchor while no ad is bound
+    // so an ad request fires strictly when this slot enters the visible viewport (and retries after cooldown if needed).
+    if (activeAd == null) {
+        if (adState.status == NativeAdLoadStatus.IDLE || adLoader.canRetryFailedSlot()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .onGloballyPositioned { coordinates ->
+                        if (!coordinates.isAttached) return@onGloballyPositioned
+                        val windowBounds = coordinates.boundsInWindow()
+                        val viewportWidth = hostView.width.toFloat()
+                        val viewportHeight = hostView.height.toFloat()
+                        val isActuallyVisible =
+                            windowBounds.width > 0f &&
+                            windowBounds.height > 0f &&
+                            viewportWidth > 0f &&
+                            viewportHeight > 0f &&
+                            windowBounds.bottom > 0f &&
+                            windowBounds.top < viewportHeight &&
+                            windowBounds.right > 0f &&
+                            windowBounds.left < viewportWidth
 
-                    if (isActuallyVisible) {
-                        adLoader.requestAdOnVisible()
+                        if (isActuallyVisible) {
+                            adLoader.requestAdOnVisible()
+                        }
                     }
-                }
-        )
+            )
+        }
         return
     }
 
-    // Collapse cleanly with zero height/spacing on loading, no-fill, or failure
-    AnimatedVisibility(
-        visible = activeAd != null,
-        enter = fadeIn() + slideInVertically { it / 2 },
-        exit = fadeOut() + slideOutVertically { it / 2 }
-    ) {
-        if (activeAd != null) {
-            Card(
+    Card(
                 modifier = modifier
                     .fillMaxWidth()
                     .softPressCardEffect(softPress)
@@ -360,11 +350,13 @@ fun AdMobNativeAdCard(
                             if (nativeAdView.tag !== activeAd) {
                                 nativeAdView.tag = activeAd
                                 nativeAdView.setNativeAd(activeAd)
+                                nativeAdView.post {
+                                    nativeAdView.requestLayout()
+                                    (nativeAdView.parent as? View)?.requestLayout()
+                                }
                             }
                         }
                     )
                 }
             }
-        }
-    }
 }

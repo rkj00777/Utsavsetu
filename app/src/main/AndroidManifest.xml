@@ -11,16 +11,6 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <uses-permission
-        android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"
-        tools:node="remove" />
-    <uses-permission
-        android:name="android.permission.ACCESS_ADSERVICES_TOPICS"
-        tools:node="remove" />
-    <uses-permission
-        android:name="android.permission.ACCESS_ADSERVICES_AD_ID"
-        tools:node="remove" />
-
     <!-- Required on Android 11+ (API 30+) for TextToSpeech engine discovery and voice enumeration -->
     <queries>
         <intent>
@@ -40,19 +30,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication"
         android:usesCleartextTraffic="false">
-
-        <!-- Remove AdServices configuration to avoid onNullBinding android.adservices.MEASUREMENT_SERVICE in emulators -->
-        <property
-            android:name="android.adservices.AD_SERVICES_CONFIG"
-            tools:node="remove" />
-
-        <!-- Disable Ad ID & measurement analytics collection on emulators -->
-        <meta-data
-            android:name="google_analytics_adid_collection_enabled"
-            android:value="false" />
-        <meta-data
-            android:name="firebase_analytics_collection_enabled"
-            android:value="false" />
 
         <!-- Google AdMob Production Application ID -->
         <meta-data

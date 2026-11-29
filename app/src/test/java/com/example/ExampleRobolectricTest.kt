@@ -525,6 +525,34 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("reminder_centre_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("notification_diagnostics_section").assertDoesNotExist()
     }
+
+    @Test
+    fun `verify admob loader retries after cooldown without breaking immediate deduplication`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var nowMs = 1_000L
+        var requestCount = 0
+        val loader = com.example.platform.ads.AdMobNativeAdLoader(
+            context = context,
+            adUnitId = com.example.platform.ads.ADMOB_NATIVE_AD_UNIT_ID,
+            adRequestExecutor = { _, _, onFail ->
+                requestCount += 1
+                onFail(3, "ERROR_CODE_NO_FILL")
+            },
+            elapsedRealtimeMs = { nowMs }
+        )
+
+        assertTrue(loader.requestAdOnVisible())
+        assertEquals(1, requestCount)
+        assertEquals(false, loader.canRetryFailedSlot())
+        assertEquals(false, loader.requestAdOnVisible())
+        assertEquals(1, requestCount)
+
+        nowMs += 31_000L
+        assertTrue(loader.canRetryFailedSlot())
+        assertTrue(loader.requestAdOnVisible())
+        assertEquals(2, requestCount)
+        loader.destroy()
+    }
 }
 
 
