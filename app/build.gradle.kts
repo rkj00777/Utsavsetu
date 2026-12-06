@@ -30,9 +30,35 @@ android {
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
+      val envStorePass = System.getenv("STORE_PASSWORD")
+        ?: project.findProperty("STORE_PASSWORD")?.toString()
+        ?: run {
+            val envFile = file("${rootDir}/.env")
+            if (envFile.exists()) {
+                envFile.readLines().firstOrNull { it.startsWith("STORE_PASSWORD=") }?.substringAfter("STORE_PASSWORD=")?.trim()
+            } else null
+        }
+      val envKeyPass = System.getenv("KEY_PASSWORD")
+        ?: project.findProperty("KEY_PASSWORD")?.toString()
+        ?: run {
+            val envFile = file("${rootDir}/.env")
+            if (envFile.exists()) {
+                envFile.readLines().firstOrNull { it.startsWith("KEY_PASSWORD=") }?.substringAfter("KEY_PASSWORD=")?.trim()
+            } else null
+        }
+      val isReleaseTask = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+      if (envStorePass.isNullOrBlank() || envKeyPass.isNullOrBlank()) {
+          if (isReleaseTask) {
+              throw GradleException("ERROR: Production release signing credentials (STORE_PASSWORD and KEY_PASSWORD) are missing. Please configure them in AI Studio Secrets.")
+          } else {
+              storePassword = "placeholder_password"
+              keyPassword = "placeholder_password"
+          }
+      } else {
+          storePassword = envStorePass
+          keyPassword = envKeyPass
+      }
       keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
